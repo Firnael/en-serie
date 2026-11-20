@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: En série
+## Notes: Above the cast bar while crafting a batch: the item, "X of Y", and the time left.
+## Notes-frFR: Au-dessus de la barre d'incantation pendant un craft en série : l'objet, « X sur Y » et le temps restant.
+## Author: Firnael
+## Version: 1.0.0
+## Category: Professions
+
+EnSerie.lua
