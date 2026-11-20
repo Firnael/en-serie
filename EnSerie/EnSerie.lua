@@ -7,16 +7,50 @@ local OF = isFrench and "sur" or "of"
 
 local batch -- { recipeID, name, total, done, castSeconds, castEnd }
 
-local text = UIParent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-text:Hide()
+-- a small vanilla-style plate: dark tooltip background, gold-tinted border, the item in gold on the left,
+-- "X sur Y · m:ss" in white on the right, and a slim bar for the whole batch's progress underneath
+local plate = CreateFrame("Frame", "EnSeriePlate", UIParent, "BackdropTemplate")
+plate:SetHeight(40)
+plate:SetFrameStrata("HIGH")
+plate:SetBackdrop({
+	bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+	edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+	tile = true, tileSize = 16, edgeSize = 16,
+	insets = { left = 4, right = 4, top = 4, bottom = 4 },
+})
+plate:SetBackdropColor(0, 0, 0, 0.85)
+plate:SetBackdropBorderColor(1, 0.82, 0, 1)
+plate:Hide()
 
-local function anchorText()
+local detail = plate:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+detail:SetPoint("TOPRIGHT", -10, -8)
+
+local title = plate:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+title:SetPoint("TOPLEFT", 10, -8)
+title:SetPoint("RIGHT", detail, "LEFT", -8, 0)
+title:SetJustifyH("LEFT")
+title:SetWordWrap(false)
+
+local progress = CreateFrame("StatusBar", nil, plate)
+progress:SetPoint("BOTTOMLEFT", 9, 8)
+progress:SetPoint("BOTTOMRIGHT", -9, 8)
+progress:SetHeight(8)
+progress:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+progress:SetStatusBarColor(1, 0.7, 0)
+progress:SetMinMaxValues(0, 1)
+local progressBg = progress:CreateTexture(nil, "BACKGROUND")
+progressBg:SetAllPoints()
+progressBg:SetColorTexture(0.15, 0.1, 0, 0.8)
+
+local function anchorPlate()
 	local bar = PlayerCastingBarFrame or CastingBarFrame
-	text:ClearAllPoints()
-	if bar then
-		text:SetPoint("BOTTOM", bar, "TOP", 0, 14)
+	plate:ClearAllPoints()
+	if bar and bar:GetWidth() > 0 then
+		plate:SetWidth(math.max(bar:GetWidth() + 24, 240))
+		plate:SetPoint("BOTTOM", bar, "TOP", 0, 12)
 	else
-		text:SetPoint("CENTER", UIParent, "CENTER", 0, -150)
+		plate:SetWidth(240)
+		plate:SetPoint("CENTER", UIParent, "CENTER", 0, -150)
 	end
 end
 
@@ -30,18 +64,29 @@ end
 
 local function stop()
 	batch = nil
-	text:Hide()
+	plate:Hide()
 end
 
 local function refresh()
 	if not batch then return end
-	local current = math.min(batch.done + 1, batch.total)
-	local line = string.format("%s  %d %s %d", batch.name, current, OF, batch.total)
-	if batch.castSeconds and batch.castEnd then
-		local left = (batch.castEnd - GetTime()) + batch.castSeconds * (batch.total - batch.done - 1)
-		line = line .. "  ·  " .. formatTime(left)
+	title:SetText(batch.name)
+	local parts = {}
+	if batch.total > 1 then -- "1 sur 1" says nothing: a single craft gets the name and the time only
+		parts[#parts + 1] = string.format("%d %s %d", math.min(batch.done + 1, batch.total), OF, batch.total)
 	end
-	text:SetText(line)
+	local left
+	if batch.castSeconds and batch.castEnd then
+		left = math.max(0, batch.castEnd - GetTime()) + batch.castSeconds * (batch.total - batch.done - 1)
+	elseif batch.castSeconds then -- between two crafts
+		left = batch.castSeconds * (batch.total - batch.done)
+	end
+	if left then
+		parts[#parts + 1] = formatTime(left)
+		progress:SetValue(1 - left / (batch.castSeconds * batch.total))
+	else
+		progress:SetValue(batch.done / batch.total)
+	end
+	detail:SetText(table.concat(parts, "  ·  "))
 end
 
 local function outputName(recipeID)
@@ -57,11 +102,11 @@ end
 if C_TradeSkillUI and C_TradeSkillUI.CraftRecipe then
 	hooksecurefunc(C_TradeSkillUI, "CraftRecipe", function(recipeID, count)
 		count = tonumber(count) or 1
-		if count < 2 then stop() return end -- a single craft: the cast bar says it all
+		if count < 1 then stop() return end
 		batch = { recipeID = recipeID, name = outputName(recipeID), total = count, done = 0 }
-		anchorText()
+		anchorPlate()
 		refresh()
-		text:Show()
+		plate:Show()
 	end)
 end
 
@@ -79,10 +124,11 @@ frame:SetScript("OnEvent", function(_, event, _, _, spellID)
 		if not name or not isTradeSkill then return end
 		batch.castSeconds = (endMS - startMS) / 1000
 		batch.castEnd = endMS / 1000
+		batch.castSpellID = castSpellID
 		idleSince = nil
 		refresh()
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-		if spellID ~= batch.recipeID and not batch.castEnd then return end
+		if spellID ~= batch.recipeID and spellID ~= batch.castSpellID then return end
 		batch.done = batch.done + 1
 		batch.castEnd = nil
 		if batch.done >= batch.total then stop() return end
@@ -100,11 +146,5 @@ frame:SetScript("OnUpdate", function()
 		stop()
 		return
 	end
-	if batch.castEnd then
-		-- between crafts, keep counting down from where the last cast ended
-		refresh()
-	elseif batch.castSeconds then
-		local left = batch.castSeconds * (batch.total - batch.done)
-		text:SetText(string.format("%s  %d %s %d  ·  %s", batch.name, batch.done + 1, OF, batch.total, formatTime(left)))
-	end
+	refresh()
 end)
