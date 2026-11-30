@@ -8,16 +8,38 @@ local OF = isFrench and "sur" or "of"
 
 local batch -- { recipeID, total, done, castSeconds, castEnd }
 
--- "X sur Y · m:ss" in a small box that copies the one under the cast bar holding the spell name (same
--- texture, same font, same width), stacked right under it so it reads as part of the default UI
+-- "X sur Y · m:ss" as a second line of the box under the cast bar that holds the spell name: while it shows,
+-- the plate covers that box with one twice as tall (same texture, same font, same width), hides the original
+-- and writes the name back in its place, so both lines share a single background
 local plate = CreateFrame("Frame", "EnSeriePlate", UIParent)
 plate:SetHeight(18)
 plate:SetFrameStrata("HIGH")
 plate:Hide()
 
-local box = plate:CreateTexture(nil, "BACKGROUND")
-box:SetAllPoints()
-box:SetColorTexture(0, 0, 0, 0.6) -- fallback when the cast bar has no text box to copy
+-- the box, in three slices: top and bottom edges keep the size they have in the cast bar's box, only the
+-- middle stretches, so the borders don't look stretched
+local slices = {}
+for i = 1, 3 do
+	slices[i] = plate:CreateTexture(nil, "BACKGROUND")
+	slices[i]:SetColorTexture(0, 0, 0, 0.6) -- fallback when the cast bar has no text box to copy
+end
+slices[1]:SetPoint("TOPLEFT")
+slices[1]:SetPoint("TOPRIGHT")
+slices[3]:SetPoint("BOTTOMLEFT")
+slices[3]:SetPoint("BOTTOMRIGHT")
+slices[2]:SetPoint("TOPLEFT", slices[1], "BOTTOMLEFT")
+slices[2]:SetPoint("BOTTOMRIGHT", slices[3], "TOPRIGHT")
+
+local lineHeight = 18 -- height of one line: the part of the cast bar's name box that shows under the bar
+
+local function sizeSlices(boxHeight) -- the cast bar's name box's full height, its edges' reference
+	slices[1]:SetHeight(boxHeight / 3)
+	slices[3]:SetHeight(boxHeight / 3)
+end
+sizeSlices(lineHeight)
+
+local name = plate:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall") -- the cast bar's, copied
+name:Hide()
 
 local detail = plate:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 detail:SetPoint("CENTER")
@@ -49,50 +71,122 @@ end)
 
 local CAST_TEXT_BOX = "ui-castingbar-textbox" -- the default cast bar's name box, if it can't be read off the bar
 
-local fixedWidth -- true when the plate takes the name box's width instead of its text's
+local castBar -- the bar whose name box the plate stands in for, when it has one
+local merged -- true when the plate covers the cast bar's name box instead of sitting on its own
+
+-- the cast bar's name box and name, hidden while the plate draws them itself
+local function hideBarName()
+	if not merged then return end
+	castBar.TextBorder:SetAlpha(0)
+	if castBar.Text then castBar.Text:SetAlpha(0) end
+end
+
+local function restoreBarName()
+	if not castBar then return end
+	if castBar.TextBorder then castBar.TextBorder:SetAlpha(1) end
+	if castBar.Text then castBar.Text:SetAlpha(1) end
+end
+
+plate:SetScript("OnShow", hideBarName)
+plate:SetScript("OnHide", restoreBarName)
+
+-- the texture file and its corners (left, right, top, bottom) the cast bar's name box is drawn with
+local function boxTexture(border)
+	local atlas = border and border.GetAtlas and border:GetAtlas()
+	if (not atlas or atlas == "") and not (border and border.GetTexture and border:GetTexture()) then
+		atlas = CAST_TEXT_BOX
+	end
+	if atlas and atlas ~= "" then
+		local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas)
+		local file = info and (info.file or info.filename)
+		if file then
+			return file, info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord
+		end
+		return
+	end
+	local ulx, uly, _, _, _, _, lrx, lry = border:GetTexCoord()
+	return border:GetTexture(), ulx, lrx, uly, lry
+end
 
 local styled
 local function copyCastBarStyle(bar)
 	if styled then return end
 	styled = true
-	local border = bar.TextBorder
-	local atlas = border and border.GetAtlas and border:GetAtlas()
-	if atlas and atlas ~= "" then
-		box:SetAtlas(atlas)
-	elseif border and border.GetTexture and border:GetTexture() then
-		box:SetTexture(border:GetTexture())
-		box:SetTexCoord(border:GetTexCoord())
-	elseif C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(CAST_TEXT_BOX) then
-		box:SetAtlas(CAST_TEXT_BOX)
-	else
-		return -- keep the plain dark fallback
-	end
-	box:SetVertexColor(1, 1, 1, 1)
+	local file, left, right, top, bottom = boxTexture(bar.TextBorder)
+	if file then
+		local third = (bottom - top) / 3
+		for i, slice in ipairs(slices) do
+			slice:SetTexture(file)
+			slice:SetTexCoord(left, right, top + third * (i - 1), top + third * i)
+			slice:SetVertexColor(1, 1, 1, 1)
+		end
+	end -- else keep the plain dark fallback
 	local font = bar.Text and bar.Text:GetFontObject()
-	if font then detail:SetFontObject(font) end
+	if font then
+		detail:SetFontObject(font)
+		name:SetFontObject(font)
+	elseif bar.Text then
+		name:SetFont(bar.Text:GetFont())
+	end
 end
 
 local function anchorPlate()
+	restoreBarName()
 	local bar = PlayerCastingBarFrame or CastingBarFrame
+	castBar, merged = nil, false
 	plate:ClearAllPoints()
 	if bar and bar:GetWidth() > 0 then
+		castBar = bar
 		copyCastBarStyle(bar)
 		plate:SetScale(bar:GetEffectiveScale() / UIParent:GetEffectiveScale()) -- follows Edit Mode's bar size
-		-- right under the box holding the item name, same width and height, so it reads as a second line
-		-- of that box; under the bar itself when there's none
+		-- in the bar's layer, just under it: windows then go in front of or behind both at once, and the box's
+		-- top, which runs behind the bar like the name box it copies, stays hidden
+		plate:SetFrameStrata(bar:GetFrameStrata())
+		plate:SetFrameLevel(math.max(0, bar:GetFrameLevel() - 1))
+		-- the hairline is a frame of its own: it doesn't follow the plate's layer by itself
+		progress:SetFrameStrata(plate:GetFrameStrata())
+		progress:SetFrameLevel(plate:GetFrameLevel() + 1)
+		-- over the box holding the item name, same width, twice its height: the name on the first line, the
+		-- batch on the second; under the bar itself when there's no such box
 		local border = bar.TextBorder
 		if border and border:IsShown() and border:GetWidth() > 0 then
-			plate:SetPoint("TOPLEFT", border, "BOTTOMLEFT", 0, 0)
-			plate:SetPoint("TOPRIGHT", border, "BOTTOMRIGHT", 0, 0)
-			plate:SetHeight(border:GetHeight())
-			fixedWidth = true
+			local boxHeight = border:GetHeight()
+			-- the name box starts behind the bar: only what's below the bar's bottom edge makes a line
+			local hidden = 0
+			local boxTop, barBottom = border:GetTop(), bar:GetBottom()
+			if boxTop and barBottom then
+				hidden = math.min(math.max(0, boxTop - barBottom), boxHeight / 2)
+			end
+			-- and never tighter than the text needs, with some air around it
+			local _, fontSize = detail:GetFont()
+			lineHeight = math.max(boxHeight - hidden, (fontSize or 12) + 10)
+			plate:SetPoint("TOPLEFT", border, "TOPLEFT", 0, 0)
+			plate:SetPoint("TOPRIGHT", border, "TOPRIGHT", 0, 0)
+			plate:SetHeight(hidden + lineHeight * 2 - 4) -- the two lines a little closer than two full boxes
+			merged = true
+			-- the middle of the first visible line, where the hidden name sat
+			name:ClearAllPoints()
+			name:SetPoint("CENTER", plate, "TOP", 0, -(hidden + lineHeight / 2))
+			name:SetWidth(border:GetWidth() - 10)
+			name:SetWordWrap(false)
+			sizeSlices(boxHeight)
 		else
+			lineHeight = math.max(18, (select(2, detail:GetFont()) or 12) + 10)
 			plate:SetPoint("TOP", bar, "BOTTOM", 0, -2)
-			fixedWidth = false
+			plate:SetHeight(lineHeight)
+			sizeSlices(lineHeight)
 		end
 	else
+		lineHeight = math.max(18, (select(2, detail:GetFont()) or 12) + 10)
+		plate:SetFrameStrata("HIGH")
+		progress:SetFrameStrata("HIGH")
+		progress:SetFrameLevel(plate:GetFrameLevel() + 1)
 		plate:SetPoint("CENTER", UIParent, "CENTER", 0, -150)
+		plate:SetHeight(lineHeight)
+		sizeSlices(lineHeight)
 	end
+	name:SetShown(merged)
+	if plate:IsShown() then hideBarName() end
 end
 
 local function formatTime(seconds)
@@ -116,6 +210,16 @@ local function stop(completed)
 	end
 end
 
+-- another cast takes the bar: the plate goes at once and the bar gets its own name back
+local function clear()
+	batch = nil
+	idleSince = nil
+	fade:Stop()
+	plate:Hide()
+	plate:SetAlpha(1)
+	restoreBarName()
+end
+
 local function refresh()
 	if not batch then return end
 	local parts = {}
@@ -133,6 +237,7 @@ local function refresh()
 	end
 	detail:SetText(table.concat(parts, "  ·  "))
 	-- a single craft's progress is already the cast bar's: the hairline is for batches only
+	local lift = 0
 	if batch.total > 1 then
 		local current = 0
 		if batch.castSeconds and batch.castEnd and batch.castSeconds > 0 then
@@ -140,12 +245,12 @@ local function refresh()
 		end
 		progress:SetValue(math.min(1, (batch.done + math.max(0, current)) / batch.total))
 		progress:Show()
-		detail:SetPoint("CENTER", 0, 1) -- leave the hairline some room
+		lift = 3 -- leave the hairline some room
 	else
 		progress:Hide()
-		detail:SetPoint("CENTER")
 	end
-	if not fixedWidth then
+	detail:SetPoint("CENTER", plate, "BOTTOM", 0, lineHeight / 2 + lift) -- middle of the last line
+	if not merged then
 		plate:SetWidth(math.max(detail:GetStringWidth() + 40, 80))
 	end
 	plate:SetShown(#parts > 0)
@@ -156,6 +261,9 @@ if C_TradeSkillUI and C_TradeSkillUI.CraftRecipe then
 		count = tonumber(count) or 1
 		if count < 1 then stop() return end
 		batch = { recipeID = recipeID, total = count, done = 0 }
+		-- the recipe's name until the first cast gives the spell's, the one the cast bar shows
+		local info = C_TradeSkillUI.GetRecipeInfo and C_TradeSkillUI.GetRecipeInfo(recipeID)
+		name:SetText(info and info.name or "")
 		idleSince = GetTime() -- a craft that can't start (bags full, missing reagents...) never sends START
 		fade:Stop()
 		plate:SetAlpha(1)
@@ -170,18 +278,30 @@ frame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 frame:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
 frame:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
 frame:RegisterUnitEvent("UNIT_SPELLCAST_FAILED_QUIET", "player")
+frame:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
 
 frame:SetScript("OnEvent", function(_, event, _, _, spellID)
-	if not batch then return end
+	if event == "UNIT_SPELLCAST_CHANNEL_START" then -- never a craft
+		clear()
+		return
+	end
 	if event == "UNIT_SPELLCAST_START" then
-		local name, _, _, startMS, endMS, isTradeSkill, _, _, castSpellID = UnitCastingInfo("player")
-		if not name or not isTradeSkill then return end
+		local spellName, _, _, startMS, endMS, isTradeSkill, _, _, castSpellID = UnitCastingInfo("player")
+		if not batch or not spellName or not isTradeSkill then
+			clear()
+			return
+		end
+		name:SetText(spellName)
+		anchorPlate() -- the bar is laid out now, so how far its name box runs behind it can be measured
 		batch.castSeconds = (endMS - startMS) / 1000
 		batch.castEnd = endMS / 1000
 		batch.castSpellID = castSpellID
 		idleSince = nil
 		refresh()
-	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+		return
+	end
+	if not batch then return end
+	if event == "UNIT_SPELLCAST_SUCCEEDED" then
 		if spellID ~= batch.recipeID and spellID ~= batch.castSpellID then return end
 		batch.done = batch.done + 1
 		batch.castEnd = nil
