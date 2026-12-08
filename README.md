@@ -1,3 +1,5 @@
+<img src="logo.png" alt="" width="96" align="right">
+
 # En série
 
 Addon WoW Forever : pendant une série d'artisanat, une ligne « X sur Y · m:ss » s'ajoute sous la

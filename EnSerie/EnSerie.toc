@@ -5,6 +5,7 @@
 ## Version: 1.0.0
 ## Author: Audron
 ## X-License: MIT
+## IconTexture: Interface\AddOns\EnSerie\Media\Logo
 ## Category: Professions
 
 EnSerie.lua
