@@ -2,8 +2,9 @@
 ## Title: En série
 ## Notes: Under the cast bar while crafting: "X of Y" for a batch and the time left.
 ## Notes-frFR: Sous la barre d'incantation pendant un craft : « X sur Y » pour une série et le temps restant.
-## Author: Firnael
 ## Version: 1.0.0
+## Author: Audron
+## X-License: MIT
 ## Category: Professions
 
 EnSerie.lua
